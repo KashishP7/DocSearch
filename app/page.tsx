@@ -1,7 +1,8 @@
 "use client";
 
 // DocSearch home: sidebar of documents + main search/answer/upload area.
-// Owns the document list as state so uploads can appear immediately.
+// Owns the document list as state so uploads can appear immediately, then
+// sends each upload to /api/extract and stores the returned text.
 
 import { useState } from "react";
 import Sidebar from "@/components/Sidebar";
@@ -12,35 +13,84 @@ import UploadZone from "@/components/UploadZone";
 import DocumentCard from "@/components/DocumentCard";
 import { mockDocuments } from "@/lib/mockData";
 import { getFileType, formatFileSize } from "@/lib/fileValidation";
-import type { Document } from "@/types/document";
+import type { Document, ExtractResponse } from "@/types/document";
 
-function filesToDocuments(files: File[]): Document[] {
+interface PendingUpload {
+  document: Document;
+  file: File;
+}
+
+function filesToUploads(files: File[]): PendingUpload[] {
   return files.flatMap((file) => {
     const fileType = getFileType(file);
     if (!fileType) return [];
 
     return [
       {
-        id: crypto.randomUUID(),
-        filename: file.name,
-        fileType,
-        fileSize: formatFileSize(file.size),
-        uploadedAt: new Date().toLocaleDateString("en-US", {
-          month: "short",
-          day: "numeric",
-          year: "numeric",
-        }),
-        status: "ready",
+        file,
+        document: {
+          id: crypto.randomUUID(),
+          filename: file.name,
+          fileType,
+          fileSize: formatFileSize(file.size),
+          uploadedAt: new Date().toLocaleDateString("en-US", {
+            month: "short",
+            day: "numeric",
+            year: "numeric",
+          }),
+          status: "extracting",
+        },
       },
     ];
   });
 }
 
+async function requestExtraction(file: File): Promise<ExtractResponse> {
+  const formData = new FormData();
+  formData.append("file", file);
+
+  try {
+    const response = await fetch("/api/extract", {
+      method: "POST",
+      body: formData,
+    });
+    return (await response.json()) as ExtractResponse;
+  } catch {
+    return {
+      success: false,
+      error: "Couldn't get a response from the server. Please try again.",
+    };
+  }
+}
+
 export default function Home() {
   const [documents, setDocuments] = useState<Document[]>(mockDocuments);
 
+  function updateDocument(id: string, changes: Partial<Document>) {
+    setDocuments((prev) =>
+      prev.map((document) =>
+        document.id === id ? { ...document, ...changes } : document,
+      ),
+    );
+  }
+
+  async function extractDocument({ document, file }: PendingUpload) {
+    const result = await requestExtraction(file);
+
+    if (result.success) {
+      updateDocument(document.id, { status: "ready", text: result.text });
+    } else {
+      updateDocument(document.id, { status: "error", error: result.error });
+    }
+  }
+
   function handleFilesAdded(files: File[]) {
-    setDocuments((prev) => [...filesToDocuments(files), ...prev]);
+    const uploads = filesToUploads(files);
+    setDocuments((prev) => [
+      ...uploads.map((upload) => upload.document),
+      ...prev,
+    ]);
+    uploads.forEach(extractDocument);
   }
 
   return (

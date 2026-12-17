@@ -25,6 +25,6 @@ export const mockDocuments: Document[] = [
     fileType: "txt",
     fileSize: "12 KB",
     uploadedAt: "Sep 17, 2026",
-    status: "processing",
+    status: "ready",
   },
 ];
